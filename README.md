@@ -5,10 +5,10 @@
 **194 个动作 = 168 个确定性算法 + 26 个生成类；对外暴露为 197 个 MCP 工具**
 （194 个动作 + 3 个元工具 `sanyu_list_actions` / `sanyu_job_status` / `sanyu_upload_data`）。
 
-**默认 `tools/list` 只返回 33 个核心工具**（约 50 KB，任何客户端都装得下）。
+**默认 `tools/list` 只返回 46 个核心工具**（约 70 KB，任何客户端都装得下）。
 全量 197 个要约 273 KB（≈68K tokens），多数客户端会超上下文——需要时用 `tier="all"` 显式取。
 
-**Medical research engines: 194 actions (168 deterministic + 26 AI writers), 197 MCP tools; 33 exposed by default.**
+**Medical research engines: 194 actions (168 deterministic + 26 AI writers), 197 MCP tools; 46 exposed by default.**
 
 ---
 
@@ -17,27 +17,52 @@
 工具总数直接进客户端的 system prompt。**一次性把 197 个工具塞过去，模型会装不下、乱选工具、
 或干脆忽略这个服务器**——这就是「连上了但让它干活就出错」的最常见原因。
 
-所以本服务默认只暴露 **33 个核心门面工具**，覆盖统计 / 生信 / 序列 / 文献 / 写作五个方向。
+所以本服务默认只暴露 **46 个核心门面工具**，覆盖**选题 / 立项 / 方案 / 统计 / 生信 / 序列 / 文献 / 写作**八个方向——注意「做课题」这条主线（出选题、可行性、完整方案、国自然、立项书评审）必须在内，否则模型只看得见「算」，用户就会觉得「这服务做不了事」。
 **能力一个没少**，因为：
 
 | 你需要 | 怎么做 |
 |---|---|
-| 用默认 33 个（推荐） | `tools/list` 不传参数 |
+| 用默认 46 个（推荐） | `tools/list` 不传参数 |
 | 一次拿全 197 个 | `tools/list` 传 `{"tier":"all"}`（约 273 KB） |
-| 找某个不在 33 个里的能力 | 调 `sanyu_list_actions`（34K 字符，按需拉取动作目录） |
+| 找某个不在 46 个里的能力 | 调 `sanyu_list_actions`（34K 字符，按需拉取动作目录） |
 | 直接调用未暴露的工具 | **可以直接调**：`tools/call` 只按名字查白名单，不要求该工具先出现在 `tools/list` 里 |
+
+**开工顺序（照做即可，实测最容易卡在这里）**
+
+1. **要用用户自己的数据算**（Table 1 / 生存 / 差异表达 / 组学）：先 `sanyu_upload_data`
+   传 `filename` + `content_text`（CSV 文本）或 `content_base64`，拿 `file_id` 再传给下游工具。
+   没有 `file_id` 直接调会返回 `missing_params`——**这不是密钥问题**。
+2. **做课题本身**：`topic_generate` → `topic_feasibility` / `topic_novelty` →
+   `topic_research_plan` → `design_protocol_generate` → `nsfc_grant_analysis` → `proposal_review`。
+3. **要写成文字**：`section_writer` / `results_paragraph_writer` / `academic_polish` / `paper_outline`。
+
+**生成类（26 个）是异步的**：返回 `success:true` + `job_id` 只是「已受理」，用
+`sanyu_job_status` 轮询（每 3 秒，最多 300 秒）。响应体里直接给了 `mcp_tool` / `mcp_args`，
+照抄即可；**不要请求 `poll_url`**（那是 REST 地址，纯 MCP 客户端打不到）。
+`sanyu_job_status` 的 `success` 只在 `status=succeeded` 时为 true；`queued/running` 时
+`pending=true` 且**没有结果**，此时不要向用户报告任何内容。
+
+**密钥权限**：网页新建密钥默认 `scopes=compute,generate`（含全部能力）。若只用 `compute`，
+生成类会返回 `403 scope_not_allowed`——那是权限层级不够，**不是密钥失效**，
+按响应里的 `how_to` 新建一把即可。
 
 也就是说：`tools/list` 是**门面**，不是**边界**。模型从 `sanyu_list_actions` 查到名字后，
 直接 `tools/call` 即可执行——实测会话外工具（如 `orf_find`）返回 `engine_status=real` 的真实结果。
 
-**默认暴露的 33 个**：`roc_auc`、`delong_auc_compare`、`kaplan_meier`、`survival_cox`、
-`table_one_baseline`、`sample_size_calculator`、`two_way_anova`、`propensity_score_matching`、
-`linear_mixed_model`、`risk_ratio_or`、`differential_expression`、`go_kegg_enrichment`、`gsea`、
-`scrna_cluster`、`ppi_network`、`gene_info_lookup`、`dna_translate`、`primer_tm`、
-`restriction_sites`、`pcr_primer_design`、`protein_physchem`、`pubmed_search`、
-`literature_search_pmc`、`citation_verify`、`journal_recommend`、`pico_structure`、
-`design_type_decision`、`section_writer`、`academic_polish`、`paper_outline`
-+ 3 个元工具。
+**默认暴露的 46 个**（43 个动作 + 3 个元工具）：
+
+- **做课题（临床 PI 主线）**：`topic_generate`、`topic_feasibility`、`topic_novelty`、
+  `topic_research_plan`、`design_protocol_generate`、`study_design_advisor`、`pico_refine`、
+  `pico_structure`、`design_type_decision`、`nsfc_grant_analysis`、`proposal_review`
+- **落地执行**：`randomization_allocate`、`crf_sdtm_validate`、`evidence_followup`
+- **统计**：`roc_auc`、`delong_auc_compare`、`kaplan_meier`、`survival_cox`、`table_one_baseline`、
+  `sample_size_calculator`、`two_way_anova`、`propensity_score_matching`、`linear_mixed_model`、`risk_ratio_or`
+- **生信**：`differential_expression`、`go_kegg_enrichment`、`gsea`、`scrna_cluster`、
+  `ppi_network`、`gene_info_lookup`
+- **序列 / 湿实验**：`dna_translate`、`primer_tm`、`restriction_sites`、`pcr_primer_design`、`protein_physchem`
+- **文献**：`pubmed_search`、`literature_search_pmc`、`citation_verify`、`journal_recommend`
+- **写作**：`section_writer`、`results_paragraph_writer`、`academic_polish`、`paper_outline`
+- **元工具**：`sanyu_list_actions`、`sanyu_job_status`、`sanyu_upload_data`
 
 ---
 
@@ -196,7 +221,7 @@ https://sanyu.wentangkeji.com/api/open/v1/openapi.json
 ```
 
 认证方式选 Bearer，填 `sk-sanyu-xxx`。
-若觉得 194 个动作太多、Agent 选不准，优先用上面的 MCP 默认档（33 个核心工具）。
+若觉得 194 个动作太多、Agent 选不准，优先用上面的 MCP 默认档（46 个核心工具）。
 
 ## 动作分类（194 = 168 确定性 + 26 生成）｜MCP 工具 197 = 194 + 3 元工具
 
@@ -291,7 +316,7 @@ docker run -i --rm -e SANYU_API_KEY=sk-sanyu-xxx sanyu-research-mcp
 |---|---|---|
 | `SANYU_BASE_URL` | `https://sanyu.wentangkeji.com` | 服务端地址 |
 | `SANYU_API_KEY` | 空 | 执行动作才需要；`tools/list` 不需要 |
-| `SANYU_TIER` | `core` | `core`=33 个核心工具；`all`=197 个。**Dockerfile 里设为 `all`**，否则目录站只数到 33 |
+| `SANYU_TIER` | `core` | `core`=46 个核心工具；`all`=197 个。**Dockerfile 里设为 `all`**，否则目录站只数到 46 |
 
 ## 许可
 
