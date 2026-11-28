@@ -2,30 +2,87 @@
 
 > 正式中文名：**三域医研 · 科研算法引擎**；英文检索名 SanYu Research Engine。平台站：https://sanyu.wentangkeji.com
 
-**145 个动作 = 106 个确定性算法 + 39 个大模型生成类；对外暴露为 147 个 MCP 工具**
-（145 个动作 + 2 个元工具 `sanyu_list_actions` / `sanyu_job_status`）。
-**档位**：当前生产为 L2 档（`SANYU_OPEN_L2=1`），即上表的 145/147；关闭该开关则为默认档 —— 106 个确定性动作 / 108 个 MCP 工具 / 0 个生成类，全部 `readOnlyHint=true`、不写库。
+**194 个动作 = 168 个确定性算法 + 26 个生成类；对外暴露为 197 个 MCP 工具**
+（194 个动作 + 3 个元工具 `sanyu_list_actions` / `sanyu_job_status` / `sanyu_upload_data`）。
 
-**Medical research engines: 106 deterministic actions + 39 AI writers (L2 profile).**
+**默认 `tools/list` 只返回 33 个核心工具**（约 50 KB，任何客户端都装得下）。
+全量 197 个要约 273 KB（≈68K tokens），多数客户端会超上下文——需要时用 `tier="all"` 显式取。
 
-> **生成类工具的密钥前提（务必先读）**：39 个生成类动作（`api_class=gen`，结果不可复现、`readOnlyHint=false`）需要 **`generate` scope** 的密钥。
-> `generate` scope 密钥**可自助签发**：在「API 密钥」页创建时选「AI 生成」类别即可（`GET /api/keys/scopes` 里 `creatable: true`，不需要管理员）。只用 `compute` 密钥调生成类会被 `scope_not_allowed`（HTTP 403）明确拒绝，`engine_status=not_run`、`cost=0`——不执行、不扣分、不产生 LLM 费用。
-> 也就是说：目录里列得出这 39 个工具，但**当前拿不到生成结果**。需要开通生成能力请联系平台另行签发对应类别的密钥；这不是工具故障。
->
-> **引擎口径（2026-11-10 复核）**：这 39 个动作按 `api_class=gen` 归类、需要 `generate` scope，但**并非每一个都调用大模型**——逐个核对执行体后确认，其中一部分是纯本地规则/文献计量引擎（选题可行性、新颖度、研究空白、选题热度评估），零 LLM token。响应体的 `data_source` 由服务端**单一出口按实际执行体回填**：确证的本地规则动作返回 `local_computation`（`data_source_verified=true`），其余按分类兜底并标 `data_source_verified=false`（来源未核验，请勿当作事实转述）；排队阶段一律返回 `data_source=pending`，不在执行前预先宣称来自大模型。
-> 分类 / scope / 计费口径保持不变，避免把确证真 LLM 的动作误标成确定性算法。（实测：`compute`→403 `scope_not_allowed`；`generate`→通过门禁、按各工具 `inputSchema` 补齐参数后异步返回 `job_id`。）
+**Medical research engines: 194 actions (168 deterministic + 26 AI writers), 197 MCP tools; 33 exposed by default.**
 
-> 106 个是**确定性算法**（SciPy / statsmodels / 自研算子），结果可复现，可以当结论用；
-> 39 个归为**生成类**（选题 / 方案 / 写作 / 审稿 / 润色）；其中多数调用大模型、结果**不可复现**，但**含少量纯本地规则引擎**（见上「引擎口径」），以响应体 `data_source` / `data_source_verified` 为准，勿一概而论。
-> 每个工具在 `_meta.sanyu/api_class` 里标了 `compute` / `data` / `gen` ——
+---
+
+## ⚠️ 先读这一节：工具分层（决定「连上却用不了」）
+
+工具总数直接进客户端的 system prompt。**一次性把 197 个工具塞过去，模型会装不下、乱选工具、
+或干脆忽略这个服务器**——这就是「连上了但让它干活就出错」的最常见原因。
+
+所以本服务默认只暴露 **33 个核心门面工具**，覆盖统计 / 生信 / 序列 / 文献 / 写作五个方向。
+**能力一个没少**，因为：
+
+| 你需要 | 怎么做 |
+|---|---|
+| 用默认 33 个（推荐） | `tools/list` 不传参数 |
+| 一次拿全 197 个 | `tools/list` 传 `{"tier":"all"}`（约 273 KB） |
+| 找某个不在 33 个里的能力 | 调 `sanyu_list_actions`（34K 字符，按需拉取动作目录） |
+| 直接调用未暴露的工具 | **可以直接调**：`tools/call` 只按名字查白名单，不要求该工具先出现在 `tools/list` 里 |
+
+也就是说：`tools/list` 是**门面**，不是**边界**。模型从 `sanyu_list_actions` 查到名字后，
+直接 `tools/call` 即可执行——实测会话外工具（如 `orf_find`）返回 `engine_status=real` 的真实结果。
+
+**默认暴露的 33 个**：`roc_auc`、`delong_auc_compare`、`kaplan_meier`、`survival_cox`、
+`table_one_baseline`、`sample_size_calculator`、`two_way_anova`、`propensity_score_matching`、
+`linear_mixed_model`、`risk_ratio_or`、`differential_expression`、`go_kegg_enrichment`、`gsea`、
+`scrna_cluster`、`ppi_network`、`gene_info_lookup`、`dna_translate`、`primer_tm`、
+`restriction_sites`、`pcr_primer_design`、`protein_physchem`、`pubmed_search`、
+`literature_search_pmc`、`citation_verify`、`journal_recommend`、`pico_structure`、
+`design_type_decision`、`section_writer`、`academic_polish`、`paper_outline`
++ 3 个元工具。
+
+---
+
+## 生成类工具的密钥前提
+
+**26 个生成类动作**（`api_class=gen`，结果不可复现、`readOnlyHint=false`）需要 **`generate` scope** 的密钥。
+
+`generate` scope 密钥**可自助签发**：在「API 密钥」页创建时选「AI 生成」类别即可
+（`GET /api/keys/scopes` 里 `creatable: true`，不需要管理员）。只用 `compute` 密钥调生成类会被
+`scope_not_allowed`（HTTP 403）明确拒绝，`engine_status=not_run`、`cost=0`——不执行、不扣分、不产生 LLM 费用。
+
+> **引擎口径（2026-11-28 复核）**：这 26 个动作按 `api_class=gen` 归类、需要 `generate` scope，
+> 但**并非每一个都调用大模型**——逐个核对执行体后确认，其中一部分是纯本地规则/文献计量引擎
+> （选题可行性、新颖度、研究空白、选题热度评估），零 LLM token。响应体的 `data_source` 由服务端
+> **单一出口按实际执行体回填**：确证的本地规则动作返回 `local_computation`
+> （`data_source_verified=true`），其余按分类兜底并标 `data_source_verified=false`
+> （来源未核验，请勿当作事实转述）；排队阶段一律返回 `data_source=pending`，不在执行前预先宣称来自大模型。
+
+> 168 个是**确定性算法**（SciPy / statsmodels / 自研算子），结果可复现，可以当结论用；
+> 26 个归为**生成类**（选题 / 方案 / 写作 / 审稿 / 润色）；其中多数调用大模型、结果**不可复现**，
+> 但**含少量纯本地规则引擎**（见上「引擎口径」），以响应体 `data_source` / `data_source_verified` 为准，勿一概而论。
+> 每个工具在 `_meta.sanyu/api_class` 里标了 `compute` / `data` / `sensitive` / `gen`——
 > 转述给用户时必须说清是哪一类，别把生成草稿说成算出来的结果。
 
-> **调用需要自备密钥**：目录和工具列表免费查看，执行需在
-> [sanyu.wentangkeji.com/api-keys](https://sanyu.wentangkeji.com/api-keys) 免费领取一把 key，
-> 填进 `Authorization: Bearer sk-sanyu-xxx`（注册送试用积分，执行失败不扣分）。
+| `api_class` | 数量 | 含义 |
+|---|---|---|
+| `compute` | 158 | 确定性计算，可复现 |
+| `data` | 7 | 读真实语料后计算（如 PMC 全文库），可复现 |
+| `sensitive` | 3 | 涉受试者数据的计算，只算不落 |
+| `gen` | 26 | 生成类，不可复现，需 `generate` scope |
+| **合计** | **194** | |
+
+## 调用需要自备密钥
+
+目录和工具列表免费查看，执行需在
+[sanyu.wentangkeji.com/api-keys](https://sanyu.wentangkeji.com/api-keys) 免费领取一把 key，
+填进 `Authorization: Bearer sk-sanyu-xxx`（注册送试用积分，执行失败不扣分）。
+
+> **只想先试试效果？** 这 **8 个工具无需密钥**，每 IP 每天 20 次，返回体带 `demo:true` 与剩余次数：
+> `dna_translate`、`orf_find`、`roc_auc`、`delong_auc_compare`、`calibration_curve`、
+> `primer_tm`、`restriction_sites`、`risk_ratio_or`。
 >
-> **只想先试试效果？** `dna_translate`、`orf_find`、`roc_auc`
-> 这三个工具**无需密钥**，每 IP 每天可试 20 次，返回体带 `demo:true` 与剩余次数。
+> ⚠️ 在魔搭（ModelScope）等平台接入时，平台自己分发的 token（如 `Bearer ms-xxxx`）
+> **不能代替本服务密钥**——本服务只认 `sk-sanyu-` 开头的 key。带错凭证会返回
+> `foreign_credential` 明确说明，不会静默失败。
 
 一个跑在公网上的 MCP 服务器，把**确定性算法**（统计检验、生存分析、生信算子、引物设计、文献检索）
 暴露给任何支持 MCP 的智能体（Claude、ChatGPT、Cursor、Cline、Dify、Coze、魔搭、自研脚本）。
@@ -68,10 +125,12 @@
 ## 连接
 
 ```
-https://sanyu.wentangkeji.com/api/mcp
+https://sanyu.wentangkeji.com/mcp
 ```
 
-- 传输：Streamable HTTP（协议 `2025-06-18` / `2025-03-26` / `2024-11-05` 自动协商）
+- 别名：`https://sanyu.wentangkeji.com/api/mcp`（两个地址等价，任选其一）
+- 传输：Streamable HTTP（协议 `2025-06-18` / `2025-03-26` / `2024-11-05` 自动协商）；
+  旧版 SSE 在 `https://sanyu.wentangkeji.com/mcp/sse`
 - 认证：`Authorization: Bearer sk-sanyu-xxx`
 - **看目录不需要密钥**（`tools/list` 公开），**执行才需要**
 - 密钥获取：注册后在 https://sanyu.wentangkeji.com 的「API 密钥」页生成（注册送试用积分）
@@ -86,7 +145,7 @@ https://sanyu.wentangkeji.com/api/mcp
   "mcpServers": {
     "sanyu-research": {
       "type": "streamable_http",
-      "url": "https://sanyu.wentangkeji.com/api/mcp",
+      "url": "https://sanyu.wentangkeji.com/mcp",
       "headers": {
         "Authorization": "Bearer sk-sanyu-REPLACE-WITH-YOUR-OWN-KEY"
       }
@@ -102,7 +161,7 @@ https://sanyu.wentangkeji.com/api/mcp
   "mcpServers": {
     "sanyu": {
       "type": "http",
-      "url": "https://sanyu.wentangkeji.com/api/mcp",
+      "url": "https://sanyu.wentangkeji.com/mcp",
       "headers": { "Authorization": "Bearer sk-sanyu-你的密钥" }
     }
   }
@@ -112,7 +171,7 @@ https://sanyu.wentangkeji.com/api/mcp
 ### Claude Code
 
 ```bash
-claude mcp add --transport http sanyu https://sanyu.wentangkeji.com/api/mcp \
+claude mcp add --transport http sanyu https://sanyu.wentangkeji.com/mcp \
   --header "Authorization: Bearer sk-sanyu-你的密钥"
 ```
 
@@ -123,7 +182,7 @@ claude mcp add --transport http sanyu https://sanyu.wentangkeji.com/api/mcp \
   "mcpServers": {
     "sanyu": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://sanyu.wentangkeji.com/api/mcp",
+      "args": ["-y", "mcp-remote", "https://sanyu.wentangkeji.com/mcp",
                "--header", "Authorization: Bearer sk-sanyu-你的密钥"]
     }
   }
@@ -137,9 +196,9 @@ https://sanyu.wentangkeji.com/api/open/v1/openapi.json
 ```
 
 认证方式选 Bearer，填 `sk-sanyu-xxx`。
-若觉得 145 个工具太多、Agent 选不准，可改用精选 24 个的 schema 导入。
+若觉得 194 个动作太多、Agent 选不准，优先用上面的 MCP 默认档（33 个核心工具）。
 
-## 动作分类（145 = 106 确定性 + 39 生成）｜MCP 工具 147 = 145 + 2 元工具
+## 动作分类（194 = 168 确定性 + 26 生成）｜MCP 工具 197 = 194 + 3 元工具
 
 | 类别 | 代表动作 |
 |---|---|
@@ -153,7 +212,7 @@ https://sanyu.wentangkeji.com/api/open/v1/openapi.json
 | 文献 | PubMed 检索、站内全文检索、引文格式化 |
 | **生成类（不可复现）** | 选题、研究方案、论文初稿、单章写作、润色、六智能体审稿、投稿信、汇报 PPT |
 
-完整清单：`GET /api/open/v1/actions` 或 MCP 的 `tools/list`。
+完整清单：MCP 的 `sanyu_list_actions`（免密钥），或带密钥的 `GET /api/open/v1/actions`。
 
 ## 计费
 
@@ -172,12 +231,18 @@ https://sanyu.wentangkeji.com/api/open/v1/openapi.json
 默认**只算不落**：传 `project_id` / `user_id` 会被**主动剥离**，并在 `warnings` 里说明。
 受试者数据类动作（CRF 建表、数据导入、脱敏、建模训练）**不在白名单**——目录里没有这些工具。
 
-**唯一例外**：`paper_draft_one_click` 会在后台建一个写作任务并落库，它的
-`annotations.readOnlyHint = false`。调用前请先跟用户确认；表里其它生成类都不写库。
+真正会写库的只有两个（`annotations.readOnlyHint = false`，共 28 个非只读工具中的 2 个）：
+
+| 工具 | 写入内容 | 条件 |
+|---|---|---|
+| `sanyu_upload_data` | 一条数据文件记录，归属调用方 key | 总是 |
+| `mr_run` | 一条可复现归档行 | **仅当** key 绑定项目时；compute-only key 走只读事务，返回 `archived=false` |
+
+其余 26 个生成类工具虽然 `readOnlyHint=false`（结果不可复现），但**不写库**。
 
 ## 生成类怎么取结果（异步）
 
-39 个生成类动作是**异步**的：返回 `success: true` + `job_id` + `engine_status: queued`，
+26 个生成类动作是**异步**的：返回 `success: true` + `job_id` + `engine_status: queued`，
 **这不是结果，是已受理**。要用 `sanyu_job_status` 轮询：
 
 ```json
