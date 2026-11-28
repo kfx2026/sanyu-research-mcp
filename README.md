@@ -274,6 +274,25 @@ https://sanyu.wentangkeji.com/api/open/v1/openapi.json
 https://sanyu.wentangkeji.com/api/mcp/card
 ```
 
+## 本地 stdio 代理 / Docker
+
+给只支持 stdio 的客户端（或要自行 introspection 的目录站）用，本仓库带 `sanyu_mcp.py`（单文件、仅标准库）：
+
+```bash
+# 直接跑（无需装依赖）
+SANYU_TIER=all python sanyu_mcp.py
+
+# 或构建镜像（Dockerfile 已设 SANYU_TIER=all）
+docker build -t sanyu-research-mcp .
+docker run -i --rm -e SANYU_API_KEY=sk-sanyu-xxx sanyu-research-mcp
+```
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `SANYU_BASE_URL` | `https://sanyu.wentangkeji.com` | 服务端地址 |
+| `SANYU_API_KEY` | 空 | 执行动作才需要；`tools/list` 不需要 |
+| `SANYU_TIER` | `core` | `core`=33 个核心工具；`all`=197 个。**Dockerfile 里设为 `all`**，否则目录站只数到 33 |
+
 ## 许可
 
 MIT
