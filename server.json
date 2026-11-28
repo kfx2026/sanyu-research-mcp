@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kfx2026/sanyu-research",
   "title": "三域医研 · 科研算法引擎 (SanYu Research Engine)",
-  "description": "197 MCP tools (194 actions: 168 deterministic engines + 26 AI writers). tools/list returns 33 core tools by default (~50 KB, fits any client); tier=all gives all 197. Every response self-labels data_source + engine_status (real/unavailable/error). 8 tools run key-free.",
+  "description": "197 MCP tools for medical research: 168 deterministic engines + 26 AI writers; 33 by default.",
   "version": "1.4.0",
   "websiteUrl": "https://sanyu.wentangkeji.com",
   "repository": {
